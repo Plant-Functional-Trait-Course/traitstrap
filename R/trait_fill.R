@@ -84,11 +84,12 @@
 #'
 #' @importFrom stats sd var weighted.mean
 #' @importFrom dplyr select any_of all_of mutate group_by filter left_join n
-#' @importFrom dplyr inner_join across ungroup
-#' @importFrom purrr map list_rbind
+#' @importFrom dplyr inner_join across ungroup rename_with bind_rows matches groups
+#' @importFrom purrr map list_rbind set_names
 #' @importFrom rlang !!! !! .data
 #' @importFrom glue glue glue_collapse
 #' @importFrom tibble lst
+#' @importFrom stringr str_remove
 #' @examples
 #' data(community)
 #' data(trait)
@@ -190,156 +191,63 @@ trait_fill <- function(comm,
               column of the community data"))
   }
 
-  ##### routine if length(taxon_col) > 1
-  if (length(taxon_col) > 1) {
-    result <- trait_fill_multi_level(
+  # iterate over taxon_col
+  result <- taxon_col |>
+    set_names() |>
+    map(~ trait_fill_calc(
       comm = comm,
       traits = traits,
       scale_hierarchy = scale_hierarchy,
-      global = global,
-      taxon_col = taxon_col,
+      taxon_col = .x,
       trait_col = trait_col,
       value_col = value_col,
       abundance_col = abundance_col,
       treatment_col = treatment_col,
       treatment_level = treatment_level,
       other_col = other_col,
+      extra_taxonomic_levels = taxon_col[taxon_col != .x],
       keep_all = keep_all,
-      min_n_in_sample = min_n_in_sample
-    )
-    return(result)
-  }
+      min_n_in_sample = min_n_in_sample,
+      use_treat = use_treat,
+      leaf_id = leaf_id
+    ))
 
-  # calculate plot scale sum of abundances
-  comm <- comm |>
-    group_by(across(all_of(c(as.character(scale_hierarchy), other_col)))) |>
-    # calculate sum abundance
-    mutate(sum_abun = sum(.data[[abundance_col]]))
+  # grab attributes
+  result_attr <- attr(result[[1]], "attrib")
 
-  # make ordered factor of scale hierarchy
-  scale_hierarchy <- factor(scale_hierarchy,
-    levels = rev(scale_hierarchy),
-    ordered = TRUE
-  )
-
-  #### iterate over grouping hierarchy####
-  out <- scale_hierarchy |>
-    map(~ {
-      scale_level <- .x
-
-      # drop scales from the hierarchy
-      scale_drop <- as.character(
-        scale_hierarchy[scale_hierarchy < scale_level]
-      )
-
-      # scales to keep
-      scale_keep <- as.character(
-        scale_hierarchy[scale_hierarchy >= scale_level]
-      )
-
-      traits <- traits |> select(-any_of(scale_drop))
-      result <- comm |>
-        ungroup() |> # avoids dplyr problem #5473
-        # join to traits
-        inner_join(traits,
-          by = c(scale_keep, taxon_col),
-          suffix = c("_comm", "_trait"),
-          relationship = "many-to-many"
-        ) |>
-        # group by kept scales
-        group_by(
-          across(all_of(c(
-            scale_keep, other_col,
-            trait_col, taxon_col, "sum_abun"
-          )))
-        )
-      # filter if using treatment_col
-      if (use_treat) {
-        if (treatment_level == scale_level) {
-          col_comm <- paste0(treatment_col, "_comm")
-          col_trait <- paste0(treatment_col, "_trait")
-          result <- result |>
-            filter( # same treatment OR first level (must be control)
-              .data[[col_comm]] == .data[[col_trait]] |
-                .data[[col_trait]] == levels(.data[[col_trait]])[1]
-            )
-        }
-      }
-
-      # calculate weights
-      result <- result |>
-        ungroup() |>
-        group_by(across(all_of(c(
-          as.character(scale_hierarchy),
-          taxon_col, trait_col, other_col
-        )))) |>
-        mutate(
-          n_sample = n(),
-          weight = .data[[abundance_col]] / .data$n_sample,
-          level = scale_level
-        )
-
-      result
-    }) |>
-    list_rbind() # end of iterate over grouping hierarchy
-
-  # check some output
-  if (nrow(out) == 0) {
-    stop("No output.
-       Check taxon names and plot/site names in the community and
-       trait data frames match.")
-  }
-
-  # get max number available
-  out <- out |>
-    ungroup() |>
-    group_by(across(all_of(c(
-      as.character(scale_hierarchy),
-      taxon_col, trait_col, other_col
-    )))) |>
-    mutate(max_n_in_sample = max(.data$n_sample))
-
-  #### filter out lowest good level of hierarchy for each taxon & trait ####
-  if (!keep_all) { # keep only finest scale trait data available
-    out <- out |>
-      ungroup() |>
-      group_by(across(all_of(c(
-        as.character(scale_hierarchy),
-        taxon_col, trait_col, other_col
-      )))) |>
-      filter(
-        # group has more than minimum number in sample
-        .data$n_sample >= min_n_in_sample |
-          # OR maximum number when max is lower than required
-          (.data$n_sample == .data$max_n_in_sample &
-            .data$max_n_in_sample <= min_n_in_sample)
+  if (length(taxon_col) > 1L) {
+    result <- result |>
+      map(select, -matches(paste0(taxon_col, "_trait"))) |>
+      map(
+        rename_with, str_remove,
+        matches(paste0(taxon_col, "_comm")), "_comm"
       ) |>
-      # filter lowest level available by group
-      filter(.data$level == min(.data$level))
+      bind_rows(.id = "taxon_level")
+
+    # filter lowest value of taxon hierarchy
+    # need to add species to group
+    current_groups <- groups(result) |> as.character()
+    result <- result |>
+      ungroup() |>
+      mutate(taxon_level = factor(.data$taxon_level,
+        levels = taxon_col, ordered = TRUE
+      )) |>
+      group_by(across(all_of(c(current_groups, taxon_col[1])))) |>
+      filter(.data$taxon_level == min(.data$taxon_level)) |>
+      ungroup() |>
+      group_by(across(all_of(current_groups)))
+  } else {
+    result <- result[[1]]
   }
 
-  out <- out |>
-    ungroup() |> # avoids dplyr problem #5473
-    group_by(across(all_of(c(
-      as.character(scale_hierarchy),
-      trait_col, other_col
-    ))))
+  # reinstate attributes
+  attr(result, "attrib") <- result_attr
 
-  # add treatment group if used
-  if (!is.null(treatment_col)) {
-    out <- out |>
-      group_by(.data[[paste0(treatment_col, "_comm")]], .add = TRUE)
-  }
+  # add taxon_hierarchy to attributes
+  attr(result, "taxon_hierarchy") <- taxon_col
 
-  # set arguments as attributes so next functions have access to them
-  attrib <- tibble::lst(
-    scale_hierarchy, taxon_col, trait_col,
-    value_col, abundance_col, other_col,
-    treatment_col, treatment_level, leaf_id
-  )
-  attr(out, "attrib") <- attrib
-
-  class(out) <- c("filled_trait", class(out))
-
-  out
+  # add class
+  class(result) <- c("filled_trait", class(result))
+  # return
+  result
 }
