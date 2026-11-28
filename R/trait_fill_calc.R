@@ -7,6 +7,11 @@ trait_fill_calc <- function(comm, traits,
                             extra_taxonomic_levels,
                             use_treat, leaf_id) {
   
+  # prepare extra_taxonomic levels
+  if(length(extra_taxonomic_levels) > 0) {
+    extra_taxonomic_levels <- paste0(extra_taxonomic_levels, "_comm")
+  }
+  
   # calculate plot scale sum of abundances
   comm <- comm |>
     group_by(across(all_of(c(as.character(scale_hierarchy), other_col)))) |>
@@ -67,7 +72,8 @@ trait_fill_calc <- function(comm, traits,
         ungroup() |>
         group_by(across(all_of(unique(c(
           as.character(scale_hierarchy),
-          taxon_col, trait_col, other_col
+          taxon_col, trait_col, other_col, 
+          extra_taxonomic_levels
         ))))) |>
         mutate(
           n_sample = n(),
@@ -89,10 +95,10 @@ trait_fill_calc <- function(comm, traits,
   # get max number available
   out <- out |>
     ungroup() |>
-    group_by(across(any_of(c(
+    group_by(across(all_of(c(
       as.character(scale_hierarchy),
       taxon_col, trait_col, other_col, 
-      extra_taxonomic_levels, paste0(extra_taxonomic_levels, "_comm")
+      extra_taxonomic_levels
     )))) |>
     mutate(max_n_in_sample = max(.data$n_sample))
   
