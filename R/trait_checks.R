@@ -96,3 +96,20 @@ traits_check_global <- function(traits_names) {
                 global already exists. Maybe set 'global = FALSE'"))
   }
 }
+
+trait_check_comm_unique <- function(comm, scale_hierarchy, taxon_col, other_col) {
+  grouping_cols <- unique(c(as.character(scale_hierarchy), other_col, taxon_col[1]))
+  has_duplicates <- comm |>
+    ungroup() |>
+    select(all_of(grouping_cols)) |>
+    anyDuplicated() > 0
+
+  if (has_duplicates) {
+    cols_str <- glue_collapse(grouping_cols, sep = ", ", last = ", and ")
+    stop(glue(
+      "Duplicated taxon entries found in comm at the lowest hierarchy level ({cols_str}). ",
+      "Each taxon can appear at most once per sampling unit; ",
+      "include additional grouping columns in scale_hierarchy or other_col."
+    ))
+  }
+}

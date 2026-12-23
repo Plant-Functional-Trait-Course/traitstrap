@@ -149,6 +149,9 @@ trait_fill <- function(comm,
   # check other_cols are valid
   trait_check_other_col(other_col, comm_names, traits_names)
 
+  # check comm has at most one entry per taxon and lowest hierarchy level
+  trait_check_comm_unique(comm, scale_hierarchy, taxon_col, other_col)
+
   # remove and other col in traits
   traits <- traits |> select(-any_of(other_col))
 
