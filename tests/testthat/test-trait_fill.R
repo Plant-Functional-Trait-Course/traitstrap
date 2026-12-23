@@ -117,3 +117,59 @@ test_that("trait_fill works", {
   expect_all_equal(max_n_in_sample, 3L)  
     
 })
+
+test_that("trait_fill rejects duplicated taxon entries at lowest hierarchy level", {
+  data(community)
+  data(trait)
+
+  comm_sub <- community |>
+    dplyr::filter(PlotID %in% c("A", "B"), Site == "1")
+
+  comm_dup <- comm_sub |>
+    dplyr::mutate(aspect = "W") |>
+    dplyr::bind_rows(comm_sub |> dplyr::mutate(aspect = "E"))
+
+  expect_error(
+    trait_fill(
+      comm = comm_dup,
+      traits = trait,
+      scale_hierarchy = c("Site", "PlotID"),
+      taxon_col = "Taxon",
+      value_col = "Value",
+      trait_col = "Trait",
+      abundance_col = "Cover",
+      complete_only = TRUE,
+      leaf_id = "ID"
+    ),
+    regexp = "Duplicated taxon entries"
+  )
+
+  # Including the extra grouping column in other_col resolves the duplication
+  filled_other <- trait_fill(
+    comm = comm_dup,
+    traits = trait,
+    scale_hierarchy = c("Site", "PlotID"),
+    other_col = "aspect",
+    taxon_col = "Taxon",
+    value_col = "Value",
+    trait_col = "Trait",
+    abundance_col = "Cover",
+    complete_only = TRUE,
+    leaf_id = "ID"
+  )
+  expect_s3_class(filled_other, "filled_trait")
+
+  # Grouped community data with duplicate taxon in same plot still errors
+  expect_error(
+    trait_fill(
+      comm = comm_dup |> dplyr::group_by(Site),
+      traits = trait,
+      scale_hierarchy = c("Site", "PlotID"),
+      taxon_col = "Taxon",
+      value_col = "Value",
+      trait_col = "Trait",
+      abundance_col = "Cover"
+    ),
+    regexp = "Duplicated taxon entries"
+  )
+})

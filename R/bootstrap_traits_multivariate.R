@@ -102,9 +102,28 @@ trait_multivariate_bootstrap <- function(filled_traits,
     group_by(.data[[id]], .add = TRUE) |>
     mutate(.n = n())
 
-  if (any(check_n_traits$.n != n_traits)) {
-    stop("Some leaves with incomplete set of traits.
-         Please run trait_fill() with complete_only set to TRUE.")
+  has_too_few <- any(check_n_traits$.n < n_traits)
+  has_too_many <- any(check_n_traits$.n > n_traits)
+
+  if (has_too_few && has_too_many) {
+    stop(
+      "Some leaves have an incomplete set of traits and some have more measurements than expected traits.\n",
+      "Please run trait_fill() with complete_only set to TRUE, and check that leaf IDs are unique and keep_all is FALSE."
+    )
+  }
+
+  if (has_too_few) {
+    stop(
+      "Some leaves with incomplete set of traits.\n",
+      "Please run trait_fill() with complete_only set to TRUE."
+    )
+  }
+
+  if (has_too_many) {
+    stop(
+      "Some leaves have more measurements than expected traits.\n",
+      "Check that leaf IDs are unique, keep_all is FALSE, and community entries are not duplicated."
+    )
   }
 
   # remove unneeded columns
